@@ -5,35 +5,39 @@
 | 순서 | 파일 | 하는 일 | 권한 |
 |---|---|---|---|
 | 1 | `1_Win11_Setup.bat` | Chrome·반디집·Monitorian·Everything 설치(winget), NVIDIA 최신 드라이버 설치, 3DP Chip 받기 | 실행하면 관리자 권한을 자동으로 요청 |
-| 2 | `2_Win11_Performance.bat` | 하드웨어 점검, 성능 설정(마우스 가속 끄기, 게임 모드, 전원 옵션 등), 브라우저 설정 | **우클릭 → 관리자 권한으로 실행** 권장 |
+| 2 | `2_Win11_Performance.bat` | 하드웨어·장치 오류 점검, 시스템 복원 지점, 성능 설정(마우스 가속 끄기, 게임 모드, GPU 예약 등), 브라우저 설정 | 관리자 계정이면 권한을 자동으로 요청 |
 | 3 | `3_Win11_UI_Clean.bat` | 작업표시줄 왼쪽 정렬, 광고·추천 끄기, 파일 확장자 표시 등 | 더블클릭 |
+
+세 파일 모두 끝나면 결과 화면이 그대로 남아 있고, 아무 키나 누르면 닫힙니다.
 
 ## 받기
 
 ### 방법 A: PowerShell 한 줄 (권장)
 
-시작 버튼 우클릭 → **터미널** 을 열고 아래를 붙여 넣으면 바탕화면 `Win11_Setup_Pack` 폴더에 압축이 풀립니다.
+시작 버튼 우클릭 → **터미널** 을 열고 아래를 붙여 넣으면 바탕화면 `Win11_Setup_Pack` 폴더에 최신 파일이 들어갑니다.
 
 ```powershell
-$d=[Environment]::GetFolderPath('Desktop'); $z="$d\Win11_Setup_Pack.zip"; Invoke-WebRequest -UseBasicParsing 'https://github.com/won-gitbox/win11-setup-pack/raw/main/Win11_Setup_Pack.zip' -OutFile $z; Expand-Archive $z "$d\Win11_Setup_Pack" -Force; Remove-Item $z; explorer "$d\Win11_Setup_Pack"
+$d=[Environment]::GetFolderPath('Desktop'); $z="$env:TEMP\w11pack.zip"; $t="$env:TEMP\w11pack"; Invoke-WebRequest -UseBasicParsing 'https://github.com/won-gitbox/win11-setup-pack/archive/refs/heads/main.zip' -OutFile $z; Expand-Archive $z $t -Force; New-Item -ItemType Directory -Force "$d\Win11_Setup_Pack" | Out-Null; Copy-Item "$t\win11-setup-pack-main\*" "$d\Win11_Setup_Pack" -Force; Remove-Item $z,$t -Recurse -Force; explorer "$d\Win11_Setup_Pack"
 ```
 
 ### 방법 B: 브라우저
 
-1. 이 페이지 파일 목록에서 `Win11_Setup_Pack.zip` 클릭 → 오른쪽 위 다운로드 버튼
+1. 이 페이지 위쪽 초록색 **Code** 버튼 → **Download ZIP**
 2. 받은 zip을 우클릭 → **모두 압축 풀기** (zip 안에서 바로 실행하지 마세요)
 3. 실행할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**
 
 ## 실행 순서
 
+0. 설정 → Windows 업데이트에서 업데이트를 먼저 끝내고 재부팅 (드라이버가 일부 자동 설치됨)
 1. `1_Win11_Setup.bat` 실행 → 끝나면 결과의 **실패** 항목 확인 → NVIDIA 드라이버를 설치했다면 **재부팅**
-2. `2_Win11_Performance.bat` 우클릭 → 관리자 권한으로 실행 → `1` 선택
+2. `2_Win11_Performance.bat` 실행 → `1` 선택 ('최고의 성능' 전원 구성표는 물어볼 때 Y를 눌러야만 적용)
 3. `3_Win11_UI_Clean.bat` 실행 → `1` 선택
 4. 로그아웃 후 다시 로그인 (투명 효과·애니메이션·아이콘 간격 반영)
 
 ## 되돌리기
 
 - 2번, 3번 파일을 다시 실행해서 `2) 되돌리기` 선택 (적용 전 원래 값으로 복원)
+- 2번 파일이 적용 전에 만든 시스템 복원 지점("Win11_Performance 적용 전")으로도 되돌릴 수 있음 (시작 → "복원 지점 만들기" → 시스템 복원)
 - 1번으로 설치한 프로그램은 설정 → 앱에서 직접 제거
 
 ## 기록 위치
@@ -43,5 +47,6 @@ $d=[Environment]::GetFolderPath('Desktop'); $z="$d\Win11_Setup_Pack.zip"; Invoke
 ## 주의
 
 - 3DP Chip 설치 창에서 함께 설치되는 다른 프로그램(백신 등)이 보이면 체크 해제하세요.
-- 3DP Chip은 디지털 서명이 정상일 때만 실행합니다.
+- NVIDIA 드라이버·Chrome·3DP Chip 설치 파일은 디지털 서명이 정상이고 서명한 회사가 맞을 때만 실행합니다.
+- NVIDIA 드라이버는 무인 설치라 NVIDIA App도 함께 설치될 수 있습니다.
 - Windows 11 전용입니다.
