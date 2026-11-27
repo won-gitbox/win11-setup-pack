@@ -65,7 +65,8 @@ if($choice -eq '1'){
  $saved=@(); if(Test-Path -LiteralPath $backup){$tmp=ConvertFrom-Json (Get-Content -LiteralPath $backup -Raw -Encoding UTF8); $saved=@($tmp)}
  $known=@{}; foreach($s in $saved){$known["$($s.Path)|$($s.Name)"]=$true}
  $new=@(foreach($i in $script:items){if(-not $known.ContainsKey("$($i.Path)|$($i.Name)")){Snapshot $i}})
- if($new.Count -gt 0){ ConvertTo-Json -InputObject @($saved+$new) -Depth 5 | Set-Content -LiteralPath $backup -Encoding UTF8; Write-Host "  백업에 $($new.Count)개 항목 기록" }
+ # 임시 파일에 다 쓴 뒤 교체 (저장 중 꺼져도 기존 백업이 깨지지 않음). 실패하면 설정을 바꾸기 전에 멈춤
+ if($new.Count -gt 0){ ConvertTo-Json -InputObject @($saved+$new) -Depth 5 | Set-Content -LiteralPath "$backup.tmp" -Encoding UTF8; Move-Item -LiteralPath "$backup.tmp" -Destination $backup -Force; Write-Host "  백업에 $($new.Count)개 항목 기록" }
  $count=0
  foreach($i in $script:items){
   $count++; $label="[$count/$($script:items.Count)] $($i.Name)"; if($i.Name -eq ''){$label="[$count/$($script:items.Count)] 기존 우클릭 메뉴"}

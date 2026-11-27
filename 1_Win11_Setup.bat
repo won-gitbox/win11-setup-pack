@@ -44,6 +44,19 @@ $dir = Join-Path $env:LOCALAPPDATA 'Win11Clean'; New-Item -ItemType Directory -F
 Start-Transcript -Path (Join-Path $dir 'last-run-setup.txt') -Force | Out-Null
 $ok=@(); $skip=@(); $fail=@(); $reboot=$false
 
+# 재부팅 대기 상태 확인 (Windows 업데이트가 재부팅을 기다리는 중이면 프로그램·드라이버 설치가 실패할 수 있음)
+$rbKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+if (@($rbKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+    Write-Host '[주의] Windows 업데이트 때문에 재부팅이 필요한 상태입니다. 재부팅한 뒤 실행하는 것을 권장합니다.' -ForegroundColor Yellow
+    if ("$(Read-Host '  지금 재부팅할까요? (Y=지금 재부팅 후 이 파일 다시 실행 / N=나중에, 이번에는 그대로 진행)')" -match '^[yY]') {
+        Stop-Transcript | Out-Null
+        shutdown.exe /r /t 15 /c 'Windows 업데이트 마무리를 위해 15초 후 재부팅합니다.'
+        Write-Host '15초 후 재부팅합니다. 재부팅 뒤 이 파일을 다시 실행하세요. (취소: 명령 프롬프트에서 shutdown /a)' -ForegroundColor Yellow
+        exit 0
+    }
+}
+
 # =====================================================================
 # 1) 프로그램 설치 (winget = 항상 최신 버전)
 # =====================================================================
@@ -59,7 +72,9 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         winget install --id $a.Id --exact --source winget --silent --accept-package-agreements --accept-source-agreements
         $code = $LASTEXITCODE
         # Chrome은 winget 설치 파일 확인값이 자주 어긋나 실패함 -> Google 공식 설치 파일로 다시 시도
-        if ($code -ne 0 -and $a.Id -eq 'Google.Chrome' -and -not (Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")) {
+        # 단, '이미 설치됨/업데이트 없음' 코드이거나 Chrome이 어디든(전체·사용자별) 설치돼 있으면 다시 설치하지 않음
+        $chromeExists = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe" | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count -gt 0
+        if ($a.Id -eq 'Google.Chrome' -and @(0, -1978335135, -1978335189) -notcontains $code -and -not $chromeExists) {
             Write-Host '  winget 설치 실패 -> Google 공식 설치 파일로 다시 시도' -ForegroundColor Yellow
             $cf = Join-Path $env:TEMP 'chrome_installer.exe'
             & curl.exe -L --fail -s -o $cf 'https://dl.google.com/chrome/install/latest/chrome_installer.exe'
@@ -106,8 +121,12 @@ try {
         $curNv = ''
         $pv = "$cur".Split('.')
         if ($pv.Count -eq 4) { $d = $pv[2] + $pv[3]; if ($d.Length -ge 5) { $d = $d.Substring($d.Length-5); $curNv = $d.Substring(0,3) + '.' + $d.Substring(3) } }
-        if ($curNv -eq $ver) {
-            $skip += "NVIDIA 드라이버 $ver"; Write-Host '[건너뜀] 이미 최신 드라이버입니다.' -ForegroundColor Yellow
+        # 버전 크기로 비교 (같은 문자열 비교만 하면 현재 드라이버가 더 새 버전일 때 낮은 버전으로 내려 설치하게 됨)
+        $vCur = $null; $vNew = $null
+        if (-not [version]::TryParse($ver, [ref]$vNew)) { throw "NVIDIA 최신 버전 정보를 읽지 못함: '$ver'" }
+        [void][version]::TryParse($curNv, [ref]$vCur)   # 읽지 못하면(드라이버 없음 등) 설치 진행
+        if ($vCur -and $vCur -ge $vNew) {
+            $skip += "NVIDIA 드라이버 $curNv"; Write-Host "[건너뜀] 현재 드라이버($curNv)가 최신($ver)과 같거나 더 새 버전입니다." -ForegroundColor Yellow
         } else {
             $file = Join-Path $env:USERPROFILE "Downloads\$(Split-Path $url -Leaf)"
             Write-Host "[처리 중] 다운로드 (약 700MB 내외): $file"
@@ -172,7 +191,16 @@ Write-Host "`n===== 결과 =====" -ForegroundColor Cyan
 Write-Host "설치 완료 ($($ok.Count)): $($ok -join ', ')"   -ForegroundColor Green
 Write-Host "건너뜀 ($($skip.Count)): $($skip -join ', ')"  -ForegroundColor Yellow
 Write-Host "실패 ($($fail.Count)): $($fail -join ', ')"    -ForegroundColor Red
-if ($reboot) { Write-Host '그래픽 드라이버 적용을 위해 재부팅하세요.' -ForegroundColor Yellow }
 Write-Host "기록: $dir\last-run-setup.txt"
+$rbNow = $false
+if ($reboot) {
+    Write-Host '그래픽 드라이버 적용을 위해 재부팅이 필요합니다.' -ForegroundColor Yellow
+    $rbNow = "$(Read-Host '  지금 재부팅할까요? (Y=지금 / N=나중에)')" -match '^[yY]'
+    if (-not $rbNow) { Write-Host '  나중에 직접 재부팅하세요. 재부팅 후 2_Win11_Performance.bat을 실행하세요.' -ForegroundColor Yellow }
+}
 Stop-Transcript | Out-Null
+if ($rbNow) {
+    shutdown.exe /r /t 15 /c '그래픽 드라이버 적용을 위해 15초 후 재부팅합니다.'
+    Write-Host '15초 후 재부팅합니다. 열려 있는 작업을 저장하세요. (취소: 명령 프롬프트에서 shutdown /a)' -ForegroundColor Yellow
+}
 if ($fail.Count -gt 0) { exit 1 } else { exit 0 }

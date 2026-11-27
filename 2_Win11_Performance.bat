@@ -16,7 +16,7 @@ exit /b %RESULT%
 $ErrorActionPreference='Stop'
 if ([int](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -lt 22000) { throw 'Windows 11에서만 실행할 수 있습니다.' }
 $mode=$env:WIN11_MODE
-# 관리자 그룹 계정이면 관리자 권한으로 자동 재실행 (GPU 예약·최대 절전·복원 지점에 필요)
+# 관리자 그룹 계정이면 관리자 권한으로 자동 재실행 (최대 절전·복원 지점에 필요)
 # 일반 사용자 계정은 다른 관리자 계정 암호로 실행되면 그 계정의 설정이 바뀌므로 재실행하지 않고 일반 권한으로 진행
 $elev=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if(-not $elev -and $env:WIN11_ARG2 -ne 'elevated' -and (whoami /groups /fo csv | Select-String -SimpleMatch 'S-1-5-32-544')){
@@ -123,6 +123,19 @@ function Get-HW{
  if($bad.Count){$R.Add("드라이버가 없거나 오류인 장치가 $($bad.Count)개 있습니다. 3DP Chip이나 메인보드·노트북 제조사 사이트에서 드라이버를 설치하세요 (장치 관리자의 노란 느낌표 항목).")}
  if($isLaptop){$R.Add('노트북: 충전 중 최고 성능이 필요하면 설정 > 시스템 > 전원 및 배터리 > 전원 모드 > 최고 성능.')}
 
+ # GPU 예약(HAGS): 게임·녹화 프로그램에 따라 효과가 달라 자동으로 바꾸지 않고 현재 상태만 표시
+ if($hasDGPU){
+  $hs=(Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode
+  $L.Add("[GPU 예약(HAGS)] $(switch($hs){2{'켜짐'}1{'꺼짐'}default{'Windows 기본값'}}) (바꾸려면 설정 > 시스템 > 디스플레이 > 그래픽)")
+ }
+ # Windows 정품 인증 (읽기만 함)
+ try{
+  $lic=@(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL AND LicenseIsAddon=False" -ErrorAction Stop)
+  $act=if($lic.Count -eq 0){'확인 불가'}elseif(@($lic | Where-Object {$_.LicenseStatus -eq 1}).Count){'인증됨'}else{'인증 안 됨'}
+ }catch{$act='확인 불가'}
+ $L.Add("[정품 인증] $act")
+ if($act -eq '인증 안 됨'){$R.Add('Windows 정품 인증이 안 돼 있습니다. 설정 > 시스템 > 정품 인증에서 확인하세요.')}
+
  $lowSpec=($ramGB -lt 7.5) -or ($threads -le 4)
  $L.Add("[판정] $(if($isLaptop){'노트북'}else{'데스크톱'}) / 저사양: $(if($lowSpec){'예'}else{'아니오'}) / 외장 그래픽: $(if($hasDGPU){'있음'}else{'없음'}) / 시스템 디스크: $sysDiskType")
 
@@ -131,7 +144,7 @@ function Get-HW{
  if($R.Count -gt 0){Write-Host ''; Write-Host '===== 직접 하면 효과가 큰 것 (스크립트로 못 바꿈) =====' -ForegroundColor Cyan; $R | ForEach-Object {Write-Host "- $_" -ForegroundColor Yellow}}
  Write-Host ''
  (@("점검일: $(Get-Date -Format 'yyyy-MM-dd HH:mm')") + $L + @('','[권장 사항]') + @($R | ForEach-Object {"- $_"})) | Set-Content -LiteralPath $reportFile -Encoding UTF8
- return [pscustomobject]@{IsLaptop=$isLaptop;LowSpec=$lowSpec;HasDGPU=$hasDGPU;FreePct=$freePct}
+ return [pscustomobject]@{IsLaptop=$isLaptop;LowSpec=$lowSpec;HasDGPU=$hasDGPU;FreePct=$freePct;FreeGB=(GB $c.FreeSpace)}
 }
 
 # --- 시작 메뉴 ---
@@ -142,7 +155,7 @@ if(-not $mode){
  Write-Host '  2) 되돌리기 (적용 전 원래 상태로)'
  Write-Host '  3) 점검만 (아무것도 바꾸지 않음)'
  Write-Host '  0) 종료'
- if(-not $isAdmin){Write-Host '  ※ 관리자 권한이 아니라서 GPU 예약·최대 절전·복원 지점은 건너뜁니다. (브라우저 정책은 PC에 따라 적용될 수 있음)' -ForegroundColor Yellow}
+ if(-not $isAdmin){Write-Host '  ※ 관리자 권한이 아니라서 최대 절전·복원 지점은 건너뜁니다. (브라우저 정책은 PC에 따라 적용될 수 있음)' -ForegroundColor Yellow}
  $sel=''; while(@('0','1','2','3') -notcontains $sel){$sel="$(Read-Host '번호 입력')".Trim()}
  $mode=@{'1'='apply';'2'='restore';'3'='report';'0'='exit'}[$sel]
 }
@@ -151,7 +164,7 @@ if($mode -eq 'report'){ [void](Get-HW); Write-Host "점검 결과 저장: $repor
 
 if($mode -eq 'apply'){
  $hw=Get-HW
- if(-not $isAdmin){Write-Host '참고: 관리자 권한이 아니어서 GPU 예약·최대 절전·복원 지점은 건너뜁니다. 같은 계정에서 [관리자 권한으로 실행]하면 적용됩니다.' -ForegroundColor Yellow}
+ if(-not $isAdmin){Write-Host '참고: 관리자 권한이 아니어서 최대 절전·복원 지점은 건너뜁니다. 같은 계정에서 [관리자 권한으로 실행]하면 적용됩니다.' -ForegroundColor Yellow}
  # --- 시스템 복원 지점 (관리자 권한 필요, Windows는 24시간에 1개만 만듦) ---
  if($isAdmin){
   Write-Host '[처리 중] 시스템 복원 지점 만들기 (1분 정도 걸릴 수 있음)' -ForegroundColor Cyan
@@ -167,13 +180,23 @@ if($mode -eq 'apply'){
  $br=''; while(@('0','1','2','3','4','5') -notcontains $br){$br="$(Read-Host '번호 입력')".Trim()}
  $brName=@{'1'='Chrome';'2'='Edge';'3'='Firefox';'4'='Whale';'5'='Edge';'0'=''}[$br]
  if($br -eq '5'){Write-Host 'Internet Explorer는 Windows 11에서 따로 실행되지 않습니다(지원 종료). 옛날 사이트는 Edge의 IE 모드로 열어야 하므로 Edge 기준으로 설정합니다.' -ForegroundColor Yellow}
- $ep='Software\Policies\Microsoft\Edge'   # 브라우저 정책: PC에 따라 관리자 권한 필요, 적용 시 브라우저에 '조직에서 관리' 문구 표시
+ # Edge는 '권장(Recommended)' 정책으로 설정: 기본값만 바꾸고 사용자가 Edge 설정에서 다시 켤 수 있음 (Microsoft Learn: Can be recommended: Yes)
+ # 적용 시 브라우저에 '조직에서 관리' 문구가 보일 수 있음
+ $ep='Software\Policies\Microsoft\Edge\Recommended'
+ # 예전 버전이 강제 정책 경로에 만든 값(Edge 2개, Chrome 1개)은 정리 (원래 없던 값이고 이 스크립트가 넣은 0일 때만 삭제)
+ # PowerShell 5.1의 ConvertFrom-Json은 배열을 한 덩어리로 내보내므로 변수에 먼저 받은 뒤 펼침
+ $old=@{}; if(Test-Path -LiteralPath $backup){$bj=ConvertFrom-Json (Get-Content -LiteralPath $backup -Raw -Encoding UTF8); foreach($o in @($bj)){$old["$($o.Path)|$($o.Name)"]=$o}}
+ foreach($pn in @(@('HKCU:\Software\Policies\Microsoft\Edge','StartupBoostEnabled'),@('HKCU:\Software\Policies\Microsoft\Edge','BackgroundModeEnabled'),@('HKCU:\Software\Policies\Google\Chrome','BackgroundModeEnabled'))){
+  $mp=$pn[0]; $n=$pn[1]; $b=$old["$mp|$n"]
+  $v=(Get-ItemProperty -LiteralPath $mp -Name $n -ErrorAction SilentlyContinue).$n
+  if($b -and -not $b.Exists -and $v -eq 0){ try{ Remove-ItemProperty -LiteralPath $mp -Name $n -ErrorAction Stop; Write-Host "[정리] 예전 강제 정책 삭제: $mp\$n" -ForegroundColor Cyan }catch{ Write-Host "  예전 정책 $n 정리 실패: $($_.Exception.Message)" -ForegroundColor Yellow } }
+ }
  if($brName -and $brName -ne 'Edge'){
   Add $ep StartupBoostEnabled 0      # Edge를 안 쓰면: 로그인할 때 Edge를 미리 띄워 두는 '시작 부스트' 끄기
   Add $ep BackgroundModeEnabled 0    # Edge 창을 닫으면 백그라운드에서도 완전히 종료
  }
  if($brName -eq 'Edge'){ Add $ep BackgroundModeEnabled 0 }   # Edge 사용자: 시작 부스트는 유지(빨리 열림), 창 닫으면 완전히 종료
- if($brName -eq 'Chrome'){ Add 'Software\Policies\Google\Chrome' BackgroundModeEnabled 0 }   # Chrome 창을 닫으면 백그라운드에서도 완전히 종료
+ # Chrome 백그라운드 실행은 기본값이 꺼짐(Chromium 정책 정의: "If unset, background mode is off at first")이라 정책을 넣지 않음
 
  # --- 마우스 가속(포인터 정확도 향상) 끄기: 모든 PC ---
  Add 'Control Panel\Mouse' MouseSpeed '0'; Add 'Control Panel\Mouse' MouseThreshold1 '0'; Add 'Control Panel\Mouse' MouseThreshold2 '0'
@@ -197,16 +220,17 @@ if($mode -eq 'apply'){
   Add $a TaskbarAnimations 0                                                               # 작업표시줄 애니메이션 끄기
   Add 'Control Panel\Desktop\WindowMetrics' MinAnimate '0'                                 # 창 최소화/최대화 애니메이션 끄기
  }
- # --- 성능: 외장 그래픽 PC만 (관리자 권한, 재부팅 후 적용) ---
- if($hw.HasDGPU){ Add 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers' HwSchMode 2 'HKLM' }  # 하드웨어 가속 GPU 예약
+ # GPU 예약(HAGS)은 게임·녹화 프로그램에 따라 역효과가 있어 자동 적용하지 않음 (예전에 바꾼 값은 2번 되돌리기로 복원 가능)
 
  Write-Host "레지스트리 설정 $($script:items.Count)개를 처리합니다."
  Write-Host "[처리 중] 기존 설정 백업 중..."
  $saved=@(); if(Test-Path -LiteralPath $backup){$tmp=ConvertFrom-Json (Get-Content -LiteralPath $backup -Raw -Encoding UTF8); $saved=@($tmp)}
  $known=@{}; foreach($s in $saved){$known["$($s.Path)|$($s.Name)"]=$true}
- $old=@{}; if(Test-Path -LiteralPath $oldBackup){foreach($o in @(ConvertFrom-Json (Get-Content -LiteralPath $oldBackup -Raw -Encoding UTF8))){$old["$($o.Path)|$($o.Name)"]=$o}}
+ # 변수에 먼저 받아야 배열이 항목별로 펼쳐짐 (PowerShell 5.1 ConvertFrom-Json 동작)
+ $old=@{}; if(Test-Path -LiteralPath $oldBackup){$oj=ConvertFrom-Json (Get-Content -LiteralPath $oldBackup -Raw -Encoding UTF8); foreach($o in @($oj)){$old["$($o.Path)|$($o.Name)"]=$o}}
  $new=@(foreach($i in $script:items){$key="$($i.Path)|$($i.Name)"; if(-not $known.ContainsKey($key)){if($old.ContainsKey($key)){$old[$key]}else{Snapshot $i}}})
- if($new.Count -gt 0){ ConvertTo-Json -InputObject @($saved+$new) -Depth 5 | Set-Content -LiteralPath $backup -Encoding UTF8; Write-Host "  백업에 $($new.Count)개 항목 기록" }
+ # 임시 파일에 다 쓴 뒤 교체 (저장 중 꺼져도 기존 백업이 깨지지 않음). 실패하면 설정을 바꾸기 전에 멈춤
+ if($new.Count -gt 0){ ConvertTo-Json -InputObject @($saved+$new) -Depth 5 | Set-Content -LiteralPath "$backup.tmp" -Encoding UTF8; Move-Item -LiteralPath "$backup.tmp" -Destination $backup -Force; Write-Host "  백업에 $($new.Count)개 항목 기록" }
 
  $count=0
  foreach($i in $script:items){
@@ -261,11 +285,13 @@ if($mode -eq 'apply'){
   }catch{Report '전원 관리 옵션' $false; Write-Host "  원인: $($_.Exception.Message)"}
  }
 
- # --- 최대 절전 끄기: 데스크톱 + C: 여유 공간 20% 미만 + 관리자 권한일 때만 (hiberfil.sys 삭제로 램 용량 정도 공간 확보, 빠른 시작도 꺼짐) ---
+ # --- 최대 절전 끄기: 데스크톱 + C: 여유 공간 20GB 미만 + 관리자 + 사용자가 Y일 때만 (hiberfil.sys 삭제로 램 용량 정도 공간 확보) ---
+ # 끄면 빠른 시작·하이브리드 절전도 꺼져서 정전 시 절전 중이던 작업을 잃을 수 있음
  Write-Host "[처리 중] 최대 절전 파일(hiberfil.sys) 정리" -ForegroundColor Cyan
  if($hw.IsLaptop){ Skip '최대 절전 끄기' '노트북은 최대 절전이 필요해서 유지' }
- elseif($hw.FreePct -ge 20){ Skip '최대 절전 끄기' "여유 공간이 충분해서 변경 안 함 ($($hw.FreePct)%)" }
+ elseif($hw.FreeGB -ge 20){ Skip '최대 절전 끄기' "여유 공간이 충분해서 변경 안 함 ($($hw.FreeGB) GB)" }
  elseif(-not $isAdmin){ Skip '최대 절전 끄기' '관리자 권한 필요' }
+ elseif("$(Read-Host "  C: 여유 공간이 $($hw.FreeGB) GB입니다. 최대 절전을 꺼서 공간을 확보할까요? 빠른 시작·하이브리드 절전도 꺼짐 (Y/N, 기본 N)")" -notmatch '^[yY]'){ Skip '최대 절전 끄기' '변경 안 함 선택' }
  else{
   try{
    $he=(Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' -Name HibernateEnabled -ErrorAction SilentlyContinue).HibernateEnabled
@@ -273,12 +299,6 @@ if($mode -eq 'apply'){
    else{ powercfg /hibernate off | Out-Null; if($LASTEXITCODE -ne 0){throw "powercfg 오류 코드 $LASTEXITCODE"}; ConvertTo-Json -InputObject ([pscustomobject]@{TurnedOff=$true}) | Set-Content -LiteralPath $hibFile -Encoding UTF8; Report '최대 절전 끄기 (빠른 시작도 꺼짐)' $true }
   }catch{Report '최대 절전 끄기' $false; Write-Host "  원인: $($_.Exception.Message)"}
  }
-
- # --- 7일 지난 임시 파일 정리 (사용 중인 파일은 자동으로 건너뜀) ---
- Write-Host "[처리 중] 임시 파일 정리" -ForegroundColor Cyan
- $cut=(Get-Date).AddDays(-7); $sz=0; $n=0
- foreach($f in @(Get-ChildItem -LiteralPath $env:TEMP -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object {$_.LastWriteTime -lt $cut})){ try{$len=$f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $sz+=$len; $n++}catch{} }
- Report "임시 파일 $($n)개 정리 ($([math]::Round($sz/1MB,1)) MB)" $true
 
  if(MouseApply 0 0 0){Write-Host '[적용 완료] 마우스 가속 끄기 즉시 반영' -ForegroundColor Green}else{Write-Host '[안내] 마우스 가속 끄기는 로그아웃 후 다시 로그인하면 반영됩니다.' -ForegroundColor Yellow}
 
@@ -368,7 +388,12 @@ if($mode -eq 'apply'){
  Write-Host "작업 끝내기: 작업표시줄 앱 아이콘 우클릭 > 작업 끝내기 (Windows 11 23H2 이상, 저장 안 한 내용은 사라짐)"
  Write-Host "  메뉴가 안 보이면: 설정 > 시스템 > 개발자용 > 작업 끝내기 켜기"
 }
-if($script:needReboot){Write-Host 'GPU 예약(HwSchMode) 변경은 재부팅 후 적용됩니다.' -ForegroundColor Yellow}
+$script:rebootNow=$false
+if($script:needReboot){
+ Write-Host 'GPU 예약(HwSchMode) 복원은 재부팅 후 적용됩니다.' -ForegroundColor Yellow
+ $script:rebootNow="$(Read-Host '  지금 재부팅할까요? (Y=지금 / N=나중에)')" -match '^[yY]'
+ if(-not $script:rebootNow){Write-Host '  나중에 직접 재부팅하세요.' -ForegroundColor Yellow}
+}
 Write-Host "완료: 성공 $($script:success) / 실패 $($script:failed) / 건너뜀 $($script:skipped) / 요청(미확인) $($script:requested)"
 Write-Host "레지스트리 확인과 실제 화면 반영은 다를 수 있습니다."
 Write-Host "백업 위치: $backup"
@@ -376,5 +401,6 @@ Write-Host "하드웨어 점검 결과: $reportFile"
 Write-Host '결과 기록: %LOCALAPPDATA%\Win11Clean\last-run-perf.txt'
 Write-Host '되돌리기: 이 파일을 다시 실행해서 2번 선택 (시스템 복원 지점으로도 되돌릴 수 있음)'
 } finally { Stop-Transcript | Out-Null }
+if($script:rebootNow){ shutdown.exe /r /t 15 /c '설정 적용을 위해 15초 후 재부팅합니다.'; Write-Host '15초 후 재부팅합니다. 열려 있는 작업을 저장하세요. (취소: 명령 프롬프트에서 shutdown /a)' -ForegroundColor Yellow }
 if($script:failed -gt 0){exit 1}
 exit 0
